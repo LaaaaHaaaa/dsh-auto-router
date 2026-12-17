@@ -11,6 +11,19 @@
 3. 请求发给组内第一个渠道；限额用完 / 鉴权失败 / 限流 / 重试 3 次仍不通，就**自动切到下一个**；
 4. 改了渠道、加了新模型之后点「刷新」拿最新情况。
 
+## 安装
+
+这是一个 DSH **bundle**（`package.json` 里声明了 `dsh.bundle.patch` + `dsh.client`），装法和其他本地插件一样：
+
+```bash
+git clone https://github.com/smileByLmy/dsh-auto-router.git
+```
+
+然后在 DSH 的**插件**页面用「添加插件 / Add plugin」选中这个目录（或者用 `plugin_manager` 的 `install_bundle` 指向它的绝对路径）。
+装好后「设置 → Auto 路由」出现新条目，模型选择器里多出「Auto」分组；首次加载会按名称生成一份初始分组，之后完全手动维护。
+
+装完不需要重启进程：bundle 会随 profile 重组即时生效。升级就 `git pull`，再在插件页把它关开一次触发重组。
+
 ## 分组是手动的
 
 插件**不会**再按模型名自动合并。分组完全由 `~/.dsh/auto-router.json` 里的 `groups`
