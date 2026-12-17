@@ -1,0 +1,62 @@
+{
+  "name": "dsh-auto-router",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "把多个渠道的同名模型合并成模型选择器里的 Auto 分组，按优先级自动挑渠道并在限额/失败时自动切换。",
+  "main": "./index.js",
+  "engines": {
+    "dsh": "^0.3.0-rc.1",
+    "node": "^22.19.0 || >=24.0.0"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "src",
+    "test",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md"
+  ],
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "dsh-bundle",
+    "deepseek-harness",
+    "llm-provider",
+    "llm-router",
+    "failover",
+    "model-routing"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-ui-slots",
+        "@deepseek-ai/dsh-client-locale"
+      ]
+    }
+  },
+  "license": "MIT",
+  "scripts": {
+    "test": "node test/logic.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/smileByLmy/dsh-auto-router.git"
+  },
+  "homepage": "https://github.com/smileByLmy/dsh-auto-router"
+}

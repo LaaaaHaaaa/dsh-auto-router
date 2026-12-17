@@ -1,0 +1,8 @@
+# dsh-auto-router bundle patch.
+#
+# 一行 insert 挂载 Host 半身。`auto` provider 由 index.js 在 apply() 里通过
+# ctx.llm.registerAdapter() 注册；设置页在 client.js（设置 → Auto 路由）。
+- insert:
+    - id: auto-router
+      name: 'dsh-auto-router'
+      config: {}

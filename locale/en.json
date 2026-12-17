@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Auto routing",
+    "description": "Build your own \"Auto\" groups in Settings → Auto routing: each group is one model in the model selector, and its channels are tried top to bottom. A channel that runs out of quota, rejects its key or fails three retries switches to the next one automatically. Press Refresh to pick up newly added channels, and use Test to check one group end to end."
+  }
+}
