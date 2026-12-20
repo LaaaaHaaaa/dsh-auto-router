@@ -83,9 +83,9 @@ function readJson(req) {
 /**
  * 注册所有接口。
  * @param {any} ctx - 插件上下文
- * @param {{ router: import('./router.js').AutoRouter, store: import('./store.js').SettingsStore, logger: any }} deps
+ * @param {{ router: import('./router.js').AutoRouter, store: import('./store.js').SettingsStore, live: import('./live.js').LiveTracker, logger: any }} deps
  */
-export function registerRoutes(ctx, { router, store, logger }) {
+export function registerRoutes(ctx, { router, store, live, logger }) {
   ctx.inject(['webServer'], (webCtx) => {
     /**
      * 统一包一层：同源校验 + 方法校验 + 错误收敛。
@@ -134,6 +134,26 @@ export function registerRoutes(ctx, { router, store, logger }) {
         /* 通知失败不影响保存 */
       }
       return { ok: true, settings: saved, state: await router.state() }
+    })
+
+    // 胶囊轮询：某个会话此刻正在用/刚用过哪个渠道（很轻，不重扫渠道）
+    route('/live', 'POST', async (req) => {
+      const body = await readJson(req)
+      const sessionId = String(body?.sessionId ?? '').trim()
+      if (sessionId === '') throw new Error('缺少 sessionId')
+      // 带上默认模型：还没选过模型的新会话要靠它判断「这条会话会不会走 Auto」
+      let fallback = null
+      try {
+        fallback = ctx.get('agentDefaultModel')?.currentSelection?.() ?? null
+      } catch {
+        /* 没有默认模型服务就不带这一段 */
+      }
+      return {
+        ok: true,
+        rev: live.rev,
+        live: live.get(sessionId),
+        default: fallback === null ? null : { provider: fallback.provider, model: fallback.model },
+      }
     })
 
     // 按名称合并的**建议**分组（不落盘），界面上的「按名称生成」用它

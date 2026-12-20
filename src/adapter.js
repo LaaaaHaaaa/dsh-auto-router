@@ -13,6 +13,11 @@
  * 调用已经发给上层，就不能再重试，否则用户会看到重复内容 —— 这时把错误原样
  * 上报（和普通渠道行为一致）。
  *
+ * 过程可见性：每个环节都往 {@link LiveTracker} 打点（开始 / 尝试 / 失败 / 成功），
+ * 输入框下方的胶囊据此显示「现在正在用哪个渠道、失败过哪些」。只有会话主请求
+ * 会被记录 —— 带 `purpose` 的辅助请求（会话标题、压缩、自动评审）不记，
+ * 否则压缩一次就把胶囊里的渠道改掉。
+ *
  * @module src/adapter
  */
 
@@ -109,12 +114,14 @@ function sleep(ms, signal) {
 export class AutoAdapter {
   /**
    * @param {import('./router.js').AutoRouter} router
-   * @param {{ logger?: { info?: Function, warn?: Function, debug?: Function } }} [options]
+   * @param {{ logger?: { info?: Function, warn?: Function, debug?: Function }, live?: import('./live.js').LiveTracker }} [options]
    */
   constructor(router, options = {}) {
     this.router = router
     this.ctx = router.ctx
     this.log = options.logger ?? {}
+    /** 会话级实时渠道状态；没传就不记录（探测请求走的是同一条路径）。 */
+    this.live = options.live ?? null
   }
 
   /** 分组显示名 —— 模型选择器里就是这一行标题。 */
@@ -335,6 +342,10 @@ export class AutoAdapter {
    */
   async *#run(options) {
     const signal = options.signal
+    // 只记录会话主请求：带 purpose 的是辅助请求（标题/压缩/评审），记了会误导胶囊
+    const sessionId = typeof options.sessionId === 'string' && options.sessionId !== ''
+      && options.purpose === undefined ? options.sessionId : null
+    const live = sessionId === null ? null : this.live
     if (signal?.aborted === true) {
       yield finishAborted()
       return
@@ -344,14 +355,18 @@ export class AutoAdapter {
     try {
       plan = await this.router.channelPlan(options.model, { wantsImages: wantsImages(options.messages) })
     } catch (error) {
-      yield finishError(failureOf(error))
+      const failure = failureOf(error)
+      live?.finished(sessionId, failure)
+      yield finishError(failure)
       return
     }
     if (plan.length === 0) {
-      yield finishError({
+      const failure = {
         message: `Auto 路由没有可用渠道：模型 "${options.model}" 没有任何渠道提供（可能都被停用或在模型列表里没有它）`,
         code: 'UNKNOWN_MODEL',
-      })
+      }
+      live?.finished(sessionId, failure)
+      yield finishError(failure)
       return
     }
 
@@ -359,6 +374,7 @@ export class AutoAdapter {
     const retries = Math.max(0, Number(settings.retriesPerChannel ?? 0))
     const backoffBase = Math.max(50, Number(settings.backoffBaseMs ?? 500))
     let lastFailure = null
+    live?.begin(sessionId, options.model)
 
     for (const entry of plan) {
       const channel = entry.channel ?? entry
@@ -374,6 +390,7 @@ export class AutoAdapter {
         const failure = failureOf(error)
         lastFailure = failure
         this.router.markFailed(channel, failure)
+        live?.failed(sessionId, channel, failure, false)
         this.log.warn?.(`[auto-router] 渠道 ${channel.provider} 元数据解析失败：${failure.message}`)
         continue
       }
@@ -384,11 +401,13 @@ export class AutoAdapter {
           this.log.debug?.(`[auto-router] 渠道 ${channel.provider} 第 ${attempt} 次重试，等待 ${delay}ms`)
           const settled = await sleep(delay, signal)
           if (!settled) {
+            live?.finished(sessionId, { message: '请求已取消', code: 'ABORTED' }, 'aborted')
             yield finishAborted()
             return
           }
         }
 
+        live?.attempt(sessionId, channel, attempt, retries)
         let failure = null
         for await (const event of this.#attempt(delegate, signal)) {
           if (event.t === 'chunk') {
@@ -397,6 +416,7 @@ export class AutoAdapter {
           }
           if (event.t === 'done') {
             this.router.markOk(channel, options.model)
+            live?.served(sessionId, channel)
             return
           }
           failure = event
@@ -405,32 +425,38 @@ export class AutoAdapter {
 
         if (failure === null) {
           this.router.markOk(channel, options.model)
+          live?.served(sessionId, channel)
           return
         }
         if (failure.aborted === true || signal?.aborted === true) {
+          live?.finished(sessionId, failure.failure, 'aborted')
           yield finishAborted(failure.failure)
           return
         }
         lastFailure = failure.failure
         if (failure.committed === true) {
           // 已经吐过内容了，换渠道会造成重复输出 —— 原样上报
+          live?.finished(sessionId, failure.failure)
           yield finishError(failure.failure)
           return
         }
-        if (shouldSwitchImmediately(failure.failure)) {
+        const immediate = shouldSwitchImmediately(failure.failure)
+        if (immediate) {
           this.log.warn?.(`[auto-router] 渠道 ${channel.provider} 失败(${failure.failure?.code ?? 'UNKNOWN'})，直接切换下一渠道`)
+          live?.failed(sessionId, channel, failure.failure, false)
           break
         }
-        if (attempt < retries) continue
+        const willRetry = attempt < retries
+        live?.failed(sessionId, channel, failure.failure, willRetry)
+        if (willRetry) continue
         this.log.warn?.(`[auto-router] 渠道 ${channel.provider} 重试 ${retries} 次仍失败(${failure.failure?.code ?? 'UNKNOWN'})，切换下一渠道`)
       }
 
       this.router.markFailed(channel, lastFailure ?? { message: '渠道失败', code: 'UNKNOWN' })
     }
 
-    yield finishError(lastFailure ?? {
-      message: 'Auto 路由的所有渠道都失败了',
-      code: 'UNKNOWN',
-    })
+    const finalFailure = lastFailure ?? { message: 'Auto 路由的所有渠道都失败了', code: 'UNKNOWN' }
+    live?.finished(sessionId, finalFailure)
+    yield finishError(finalFailure)
   }
 }

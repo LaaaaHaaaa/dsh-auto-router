@@ -6,6 +6,7 @@
  */
 import { chooseModelKey, normalizeModelKey } from '../src/naming.js'
 import { AutoRouter } from '../src/router.js'
+import { LiveTracker } from '../src/live.js'
 import { AutoAdapter } from '../src/adapter.js'
 import { SettingsStore, sanitizeSettings } from '../src/store.js'
 import { join } from 'node:path'
@@ -392,6 +393,82 @@ console.log('分组不存在')
   const adapter = new AutoAdapter(router, {})
   const result = await collect(adapter.stream({ provider: 'auto', model: 'no-such-group', messages: [] }))
   check('给出明确错误码', result.finish?.kind === 'error' && result.finish.failure.code === 'UNKNOWN_MODEL', result.finish)
+}
+
+// ── 11. 实时渠道状态（胶囊数据源）──────────────────────────────────────
+console.log('实时渠道状态')
+{
+  const live = new LiveTracker()
+  check('未知会话读到 null', live.get('nope') === null)
+
+  const { router } = freshRouter({ groups: baseGroups(), retriesPerChannel: 2 })
+  const adapter = new AutoAdapter(router, { live })
+
+  // alpha 配额耗尽 → 立刻切 beta；过程要如实记下来
+  CHANNEL_ERRORS.clear(); CHANNEL_FAIL.clear()
+  CHANNEL_ERRORS.set('alpha', 98); CHANNEL_FAIL.set('alpha', 'QUOTA')
+  await collect(adapter.stream({
+    provider: 'auto', model: GROUP_FLASH, messages: [], sessionId: 's1',
+  }))
+  let snap = live.get('s1')
+  check('记录了最终服务的渠道', snap?.status === 'served' && snap.channel?.provider === 'beta', snap)
+  check('记录了失败过的渠道', snap?.history.length === 1 && snap.history[0].provider === 'alpha', snap?.history)
+  check('失败原因带着错误码', snap?.history[0].code === 'QUOTA', snap?.history[0])
+  check('立刻切换的失败标记 willRetry=false', snap?.history[0].willRetry === false, snap?.history[0])
+  check('快照是副本（改它不影响内部状态）', (() => {
+    const before = live.get('s1').history.length
+    snap.history.push({ provider: 'x', model: 'y', providerName: 'x', code: 'X', message: '', willRetry: false, at: 1 })
+    return live.get('s1').history.length === before
+  })())
+
+  // 瞬时错误：同渠道重试只保留一条，且标 willRetry
+  const { router: router2 } = freshRouter({ groups: baseGroups(), retriesPerChannel: 2 })
+  const live2 = new LiveTracker()
+  const adapter2 = new AutoAdapter(router2, { live: live2 })
+  CHANNEL_ERRORS.set('alpha', 2); CHANNEL_FAIL.set('alpha', 'TIMEOUT')
+  await collect(adapter2.stream({
+    provider: 'auto', model: GROUP_FLASH, messages: [], sessionId: 's2',
+  }))
+  snap = live2.get('s2')
+  check('重试成功后同一渠道只记一条', snap?.history.length === 1, snap?.history)
+  check('成功收尾', snap?.status === 'served' && snap.channel?.provider === 'alpha', snap)
+
+  // 全部失败
+  const { router: router3 } = freshRouter({ groups: baseGroups(), retriesPerChannel: 0 })
+  const live3 = new LiveTracker()
+  const adapter3 = new AutoAdapter(router3, { live: live3 })
+  CHANNEL_ERRORS.set('alpha', 9); CHANNEL_FAIL.set('alpha', 'QUOTA')
+  CHANNEL_ERRORS.set('beta', 9); CHANNEL_FAIL.set('beta', 'QUOTA')
+  await collect(adapter3.stream({
+    provider: 'auto', model: GROUP_FLASH, messages: [], sessionId: 's3',
+  }))
+  snap = live3.get('s3')
+  check('全部失败时状态为 failed', snap?.status === 'failed', snap)
+  check('两个渠道都记进历史', snap?.history.length === 2, snap?.history.map(entry => entry.provider))
+  check('带着最后一条失败原因', snap?.error?.code === 'QUOTA', snap?.error)
+
+  // 辅助请求（带 purpose）不记录，否则压缩一次就把胶囊里的渠道改掉
+  const { router: router4 } = freshRouter({ groups: baseGroups() })
+  const live4 = new LiveTracker()
+  const adapter4 = new AutoAdapter(router4, { live: live4 })
+  CHANNEL_ERRORS.clear(); CHANNEL_FAIL.clear()
+  await collect(adapter4.stream({
+    provider: 'auto', model: GROUP_FLASH, messages: [], sessionId: 's4', purpose: 'session-title',
+  }))
+  check('辅助请求不记录', live4.get('s4') === null)
+
+  // 丢弃会话
+  live4.begin('s5', GROUP_FLASH)
+  check('丢弃前能读到', live4.get('s5') !== null)
+  live4.drop('s5')
+  check('丢弃后读不到', live4.get('s5') === null)
+
+  // LRU：超过上限时淘汰最久没碰的会话
+  const live5 = new LiveTracker()
+  for (let index = 0; index < 70; index++) live5.begin('sess-' + index, 'g')
+  check('会话数受上限约束', live5.sessions.size <= 64, live5.sessions.size)
+  check('最久没碰的被淘汰', live5.get('sess-0') === null)
+  check('最近的还在', live5.get('sess-69') !== null)
 }
 
 rmSync(storePath, { force: true })

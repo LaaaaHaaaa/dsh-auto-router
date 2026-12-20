@@ -132,6 +132,16 @@ window.__ModuleLoader__.load({
         effortNone: '这个分组的渠道都没有声明推理档位，无法设置。',
         effortClamped: '配置的 {want} 当前渠道都不支持，已自动降为 {got}。',
         effortPill: '思考 {id}',
+        capsuleIdle: '等待发送',
+        capsuleTrying: '正在用 {provider}',
+        capsuleRetry: '正在用 {provider}（重试 {attempt}/{retries}）',
+        capsuleServed: '{provider}',
+        capsuleFailed: '全部渠道失败',
+        capsuleAborted: '已取消',
+        capsuleLast: '上次 {provider}',
+        capsulePrev: '前 {n} 个渠道失败',
+        capsuleTitle: 'Auto 路由 · 分组 {group}',
+        capsuleHint: '点开查看这次请求的渠道过程',
         cooling: '冷却 {left}',
         healthy: '可用',
         modelsCount: '{n} 渠道',
@@ -205,6 +215,16 @@ window.__ModuleLoader__.load({
         effortNone: 'No channel in this group declares reasoning efforts.',
         effortClamped: 'Configured {want} is not supported by the current channels; using {got}.',
         effortPill: 'think {id}',
+        capsuleIdle: 'Waiting for a request',
+        capsuleTrying: 'Using {provider}',
+        capsuleRetry: 'Using {provider} (retry {attempt}/{retries})',
+        capsuleServed: '{provider}',
+        capsuleFailed: 'Every channel failed',
+        capsuleAborted: 'Cancelled',
+        capsuleLast: 'Last: {provider}',
+        capsulePrev: '{n} earlier channels failed',
+        capsuleTitle: 'Auto routing · group {group}',
+        capsuleHint: 'Click for the channel trail of this request',
         cooling: 'cooling {left}',
         healthy: 'ready',
         modelsCount: '{n} channels',
@@ -1010,6 +1030,228 @@ window.__ModuleLoader__.load({
       }
     }
 
+    // ── 输入框下方的「当前渠道」胶囊 ────────────────────────────────────
+    /** 轮询间隔：只在会话运行中才需要快一点。 */
+    const POLL_IDLE_MS = 4000
+    const POLL_BUSY_MS = 900
+
+    function statusColor(status) {
+      if (status === 'served') return T.ok
+      if (status === 'failed') return T.err
+      if (status === 'aborted') return T.faint
+      if (status === 'trying') return T.warn
+      return T.faint
+    }
+
+    /** 失败原因的一句话说明（英文错误码 + 中文提示）。 */
+    function reasonText(entry) {
+      const code = String(entry.code || 'UNKNOWN')
+      if (code === 'QUOTA' || code === 'ACCOUNT_QUOTA') return '限额用完'
+      if (code === 'AUTH' || code === 'INVALID_CREDENTIAL' || code === 'MISSING_CREDENTIAL') return '鉴权失败'
+      if (code === 'RATE_LIMIT') return '限流'
+      if (code === 'TIMEOUT') return '超时'
+      if (code === 'TRANSPORT' || code === 'STREAM_CLOSED') return '连接中断'
+      if (code === 'EMPTY_RESPONSE') return '空回复'
+      if (code === 'UNKNOWN_MODEL' || code === 'MODEL_UNSUPPORTED') return '模型不支持'
+      if (code === 'CONTEXT_WINDOW_EXCEEDED') return '上下文超限'
+      if (code === 'ABORTED') return '已取消'
+      return code
+    }
+
+    /**
+     * 一次请求的渠道过程（展开态）。只读 `/live` 里的快照，不做任何写操作。
+     */
+    function LiveTrail(props) {
+      const live = props.live
+      if (live === null) {
+        return h('p', { style: Object.assign({}, S.hint, { fontSize: 11.5 }) }, tr('capsuleIdle'))
+      }
+      const rows = []
+      const history = Array.isArray(live.history) ? live.history : []
+      for (const entry of history) {
+        rows.push(h('div', {
+          key: 'h-' + entry.provider + '-' + entry.model + '-' + entry.at,
+          style: { display: 'flex', alignItems: 'baseline', gap: 6, fontSize: 11.5, color: T.sub },
+        },
+          h('span', { style: { color: T.err } }, '✕'),
+          h('span', { style: { fontWeight: 500 } }, entry.providerName || entry.provider),
+          h('span', { style: Object.assign({}, S.mono, { flex: '1 1 auto' }) }, entry.model),
+          h('span', { style: { color: entry.willRetry ? T.warn : T.err } },
+            reasonText(entry) + (entry.willRetry ? ' → 重试' : ''))))
+      }
+      const channel = live.channel
+      if (channel !== null && channel !== undefined) {
+        const ok = live.status === 'served'
+        rows.push(h('div', {
+          key: 'c-' + channel.provider + '-' + channel.model,
+          style: { display: 'flex', alignItems: 'baseline', gap: 6, fontSize: 11.5, color: T.text },
+        },
+          h('span', { style: { color: ok ? T.ok : T.warn } }, ok ? '✓' : '…'),
+          h('span', { style: { fontWeight: 600 } }, channel.providerName || channel.provider),
+          h('span', { style: Object.assign({}, S.mono, { flex: '1 1 auto' }) }, channel.model),
+          live.status === 'trying' && live.attempt > 0
+            ? h('span', { style: { color: T.warn } }, '第 ' + live.attempt + '/' + live.retries + ' 次重试')
+            : null))
+      }
+      if (live.error !== null && live.error !== undefined) {
+        rows.push(h('p', {
+          key: 'e',
+          style: Object.assign({}, S.hint, { fontSize: 11.5, color: T.err }),
+        }, reasonText(live.error) + (live.error.message ? ' · ' + String(live.error.message).slice(0, 120) : '')))
+      }
+      if (rows.length === 0) {
+        return h('p', { style: Object.assign({}, S.hint, { fontSize: 11.5 }) }, tr('capsuleIdle'))
+      }
+      return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 3 } }, rows)
+    }
+
+    /**
+     * 胶囊本体：只有当前会话选的是 Auto 分组时才显示。
+     * 会话级的 standard props（useProjection / sessionId）由宿主注入。
+     */
+    function ChannelCapsule(props) {
+      const useProjection = props && props.useProjection
+      const sessionId = props && props.sessionId
+      // dock 里的浮层必须 portal 到 document.body，否则会被输入框容器裁掉。
+      // hook 必须无条件调用（宿主没给就用恒返回 null 的兜底），否则 hooks 数量不稳定。
+      const useDocumentPortal = props && typeof props.useDocumentPortal === 'function'
+        ? props.useDocumentPortal
+        : () => null
+      const Portal = useDocumentPortal()
+      const projection = typeof useProjection === 'function' ? useProjection('modelSelection') : undefined
+      const fold = projection || {}
+      const recorded = fold.next || fold.lastUsed || null
+      const [fallback, setFallback] = useState(null)
+      const [live, setLive] = useState(null)
+      const [open, setOpen] = useState(false)
+
+      const read = useCallback(async () => {
+        if (typeof sessionId !== 'string' || sessionId === '') return
+        try {
+          const data = await request('/live', { sessionId })
+          setLive(data.live ?? null)
+          setFallback(data.default ?? null)
+        } catch {
+          /* 读不到就保持上一次的状态，不弹错打扰输入 */
+        }
+      }, [sessionId])
+
+      // 会话自己选过模型就看它；还没选过（新建的空白会话）就看默认模型
+      const current = recorded !== null
+        ? recorded
+        : (fallback !== null ? fallback : {})
+      const active = current.provider === 'auto'
+
+      useEffect(() => {
+        if (!active || typeof sessionId !== 'string' || sessionId === '') {
+          setLive(null)
+          return undefined
+        }
+        let stopped = false
+        let timer = null
+        const tick = () => {
+          if (stopped) return
+          void read()
+          const interval = live && live.status === 'trying' ? POLL_BUSY_MS : POLL_IDLE_MS
+          timer = setTimeout(tick, interval)
+        }
+        tick()
+        return () => {
+          stopped = true
+          if (timer !== null) clearTimeout(timer)
+        }
+        // live.status 变化会换轮询节奏；用 status 而不是整个对象避免每次都重排定时器
+      }, [active, sessionId, read, live === null ? null : live.status])
+
+      if (!active) return null
+
+      const channel = live && live.channel ? live.channel : null
+      const status = live ? live.status : 'idle'
+      const history = live && Array.isArray(live.history) ? live.history : []
+      const failedBefore = history.filter(entry => entry.willRetry !== true).length
+      const provider = channel ? (channel.providerName || channel.provider) : null
+
+      let label
+      if (status === 'trying' && provider !== null) {
+        label = live.attempt > 0
+          ? tr('capsuleRetry', { provider, attempt: live.attempt, retries: live.retries })
+          : tr('capsuleTrying', { provider })
+      } else if (status === 'served' && provider !== null) {
+        label = tr('capsuleServed', { provider })
+      } else if (status === 'failed') {
+        label = tr('capsuleFailed')
+      } else if (status === 'aborted') {
+        label = tr('capsuleAborted')
+      } else {
+        label = tr('capsuleIdle')
+      }
+
+      const title = [
+        tr('capsuleTitle', { group: live && live.group ? live.group : String(current.model ?? '') }),
+        channel ? channel.provider + ' / ' + channel.model : '',
+        failedBefore > 0 ? tr('capsulePrev', { n: failedBefore }) : '',
+        tr('capsuleHint'),
+      ].filter(part => part !== '').join('\n')
+
+      return h('div', { style: { display: 'flex', justifyContent: 'flex-end', padding: '2px 6px 0', position: 'relative' } },
+        h('button', {
+          type: 'button',
+          onClick: () => setOpen(value => !value),
+          title,
+          'aria-label': label,
+          'aria-expanded': open === true,
+          style: {
+            display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer',
+            padding: '2px 9px', borderRadius: 9999, fontSize: 11.5, lineHeight: '18px',
+            color: T.sub, background: T.bg2, border: '1px solid ' + T.border,
+          },
+        },
+          h('span', {
+            'aria-hidden': true,
+            style: {
+              width: 7, height: 7, borderRadius: 9999, flex: '0 0 auto',
+              background: statusColor(status),
+              opacity: status === 'trying' ? 0.55 : 1,
+            },
+          }),
+          h('span', null, label),
+          failedBefore > 0
+            ? h('span', { style: { color: T.faint } }, '· ' + tr('capsulePrev', { n: failedBefore }))
+            : null,
+          h('span', { style: { color: T.faint, fontSize: 10 } }, open ? '▴' : '▾')),
+        open ? h(CapsulePanel, { live, group: live && live.group ? live.group : String(current.model ?? ''), Portal, onClose: () => setOpen(false) }) : null)
+    }
+
+    /** 展开的渠道过程面板。有宿主 portal 就走 portal（不被输入框裁切），否则退回绝对定位。 */
+    function CapsulePanel(props) {
+      const title = tr('capsuleTitle', { group: props.group })
+      const closeOnEscape = (event) => {
+        if (event.key === 'Escape') {
+          event.preventDefault()
+          props.onClose()
+        }
+      }
+      const panel = h('div', {
+        role: 'dialog',
+        'aria-label': title,
+        style: {
+          position: 'fixed', right: 16, bottom: 96, zIndex: 60,
+          minWidth: 300, maxWidth: 460,
+          background: T.bg, border: '1px solid ' + T.border, borderRadius: 10,
+          padding: '10px 12px', boxShadow: '0 6px 24px rgba(0,0,0,0.12)',
+        },
+      },
+        h('div', { style: { fontSize: 12, fontWeight: 600, marginBottom: 6, color: T.text } }, title),
+        h(LiveTrail, { live: props.live }))
+      if (props.Portal !== null && props.Portal !== undefined) {
+        return h(props.Portal, { onKeyDown: closeOnEscape }, panel)
+      }
+      return h('div', {
+        style: { position: 'absolute', right: 6, bottom: '100%', marginBottom: 4, zIndex: 30 },
+        onKeyDown: closeOnEscape,
+      }, panel)
+    }
+
     /** 设置页入口（错误边界 + 真正的页面）。 */
     function AutoRouterSection(props) {
       return h(SectionGuard, null, h(AutoRouterPage, props))
@@ -1044,6 +1286,13 @@ window.__ModuleLoader__.load({
         } catch (error) {
           translate = null
         }
+
+        // 输入框下方的「当前渠道」胶囊（会话级 slot，宿主注入 sessionId / useProjection）
+        ctx.slots.inject('conversation.composer.dock', () => ctx.slots.register({
+          name: 'conversation.composer.dock',
+          id: 'auto-router-channel',
+          order: 8,
+        }, ChannelCapsule))
 
         ctx.slots.inject('settings.section', () => ctx.slots.register({
           name: 'settings.section',

@@ -14,6 +14,7 @@
  */
 
 import { AutoAdapter } from './src/adapter.js'
+import { LiveTracker } from './src/live.js'
 import { AutoRouter, PROVIDER } from './src/router.js'
 import { SettingsStore, STORE_PATH } from './src/store.js'
 import { registerRoutes } from './src/routes.js'
@@ -34,7 +35,15 @@ export function apply(ctx, config = {}) {
     store.patch(config.settings)
   }
   const router = new AutoRouter(ctx, store, logger)
-  const adapter = new AutoAdapter(router, { logger })
+  // 会话级「正在用哪个渠道」，给输入框下方的胶囊读
+  const live = new LiveTracker()
+  const adapter = new AutoAdapter(router, { logger, live })
+
+  // 会话销毁时丢掉它的实时记录
+  ctx.on('session/disposed', (session) => {
+    const id = session?.id ?? session?.sessionId
+    if (typeof id === 'string') live.drop(id)
+  })
 
   // 注册 provider 路由；fiber 释放时自动注销
   ctx.effect(() => ctx.llm.registerAdapter([PROVIDER], adapter), 'auto-router: provider route')
@@ -68,5 +77,5 @@ export function apply(ctx, config = {}) {
     }
   })()
 
-  registerRoutes(ctx, { router, store, logger })
+  registerRoutes(ctx, { router, store, live, logger })
 }
