@@ -16,7 +16,7 @@
 这是一个 DSH **bundle**（`package.json` 里声明了 `dsh.bundle.patch` + `dsh.client`），装法和其他本地插件一样：
 
 ```bash
-git clone https://github.com/smileByLmy/dsh-auto-router.git
+git clone https://github.com/LaaaaHaaaa/dsh-auto-router.git
 ```
 
 然后在 DSH 的**插件**页面用「添加插件 / Add plugin」选中这个目录（或者用 `plugin_manager` 的 `install_bundle` 指向它的绝对路径）。
