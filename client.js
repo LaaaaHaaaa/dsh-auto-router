@@ -27,13 +27,14 @@ window.__ModuleLoader__.load({
       wrap: { display: 'flex', flexDirection: 'column', gap: 12, fontSize: 13, color: T.text },
       card: {
         background: T.bg, border: '1px solid ' + T.border, borderRadius: 12,
-        padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10,
+        padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0,
       },
       head: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
       title: { fontSize: 13.5, fontWeight: 600, color: T.text, margin: 0 },
       hint: { fontSize: 12, color: T.sub, lineHeight: 1.6, margin: 0 },
       mono: { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: 11.5, color: T.sub, wordBreak: 'break-all' },
-      row: { display: 'flex', alignItems: 'center', gap: 8, padding: '7px 0', borderTop: '1px solid ' + T.border },
+      nw: { whiteSpace: 'nowrap', flex: '0 0 auto' },
+      row: { display: 'flex', alignItems: 'center', gap: 8, padding: '7px 0', borderTop: '1px solid ' + T.border, minWidth: 0 },
       pill: {
         display: 'inline-flex', alignItems: 'center', gap: 4, padding: '1px 7px',
         borderRadius: 999, fontSize: 11, lineHeight: '17px', whiteSpace: 'nowrap',
@@ -63,6 +64,7 @@ window.__ModuleLoader__.load({
       input: {
         padding: '3px 8px', borderRadius: 6, border: '1px solid ' + T.border,
         background: T.bg, color: T.text, fontSize: 12, lineHeight: '18px', width: 82,
+        minWidth: 0, boxSizing: 'border-box',
       },
       select: {
         padding: '3px 8px', borderRadius: 6, border: '1px solid ' + T.border,
@@ -436,7 +438,7 @@ window.__ModuleLoader__.load({
             event.currentTarget.blur()
           }
         },
-        style: Object.assign({}, S.input, { width: props.width || 200 }, props.style || null),
+        style: Object.assign({}, S.input, { width: props.width === undefined ? '100%' : props.width, flex: '1 1 auto' }, props.style || null),
       })
     }
 
@@ -663,27 +665,32 @@ window.__ModuleLoader__.load({
         }, item.model))))
 
         // 先算好各段，再拼一层，避免深层嵌套把括号数错
+        // 头部两行：第一行折叠箭头 + 名称 + 状态胶囊；第二行模型 id + 「测一下」。
+        // 设置弹窗的内容列只有约 525px，挤在一行里会把按钮和 id 顶到下一行，看着乱。
         const headerRow = h('div', {
-          style: Object.assign({}, S.row, { borderTop: 'none', cursor: 'pointer' }),
+          style: Object.assign({}, S.row, {
+            borderTop: 'none', cursor: 'pointer', flexDirection: 'column', alignItems: 'stretch', gap: 3,
+          }),
           onClick: () => toggleExpanded(group.id),
         },
-          h('span', { style: { color: T.faint, width: 12, flex: '0 0 auto' } }, open ? '▾' : '▸'),
-          h('span', { style: { fontWeight: 600 } }, group.name || group.id),
-          h(Pill, null, tr('modelsCount', { n: channels.length })),
-          model && model.contextWindow ? h(Pill, null, fmtNum(model.contextWindow) + ' ctx') : null,
-          model && model.effortEffective ? h(Pill, null, tr('effortPill', { id: model.effortEffective })) : null,
-          missing.length > 0 ? h(Pill, { style: { color: T.warn, borderColor: T.warn } }, '!' + missing.length) : null,
-          served ? h(Pill, { title: served.model }, '↳ ' + served.provider) : null,
-          h('span', { style: { marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 } },
+          h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', minWidth: 0 } },
+            h('span', { style: { color: T.faint, width: 12, flex: '0 0 auto' } }, open ? '▾' : '▸'),
+            h('span', { style: { fontWeight: 600, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '100%' } }, group.name || group.id),
+            h(Pill, null, tr('modelsCount', { n: channels.length })),
+            model && model.contextWindow ? h(Pill, null, fmtNum(model.contextWindow) + ' ctx') : null,
+            model && model.effortEffective ? h(Pill, null, tr('effortPill', { id: model.effortEffective })) : null,
+            missing.length > 0 ? h(Pill, { style: { color: T.warn, borderColor: T.warn } }, '!' + missing.length) : null,
+            served ? h(Pill, { title: served.model }, tr('capsuleLast', { provider: served.provider })) : null,
             h(Button, {
               disabled: (probe !== undefined && probe.busy === true) || channels.length === 0,
               onClick: (event) => {
                 if (event && typeof event.stopPropagation === 'function') event.stopPropagation()
                 void probeModel(group.id)
               },
-              style: { padding: '2px 8px' },
-            }, probe && probe.busy === true ? tr('probing') : tr('probe')),
-            h('span', { style: S.mono }, group.id)))
+              style: { padding: '2px 8px', whiteSpace: 'nowrap', flex: '0 0 auto', marginLeft: 'auto' },
+            }, probe && probe.busy === true ? tr('probing') : tr('probe'))),
+          h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, paddingLeft: 18, minWidth: 0 } },
+            h('span', { style: Object.assign({}, S.mono, { flex: '1 1 auto', minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }) }, group.id)))
 
         const probeLine = probe && probe.busy !== true
           ? h('div', { style: { paddingLeft: 20, paddingBottom: 4 } },
@@ -698,31 +705,36 @@ window.__ModuleLoader__.load({
               })))
           : null
 
-        const nameRow = h('div', { style: { display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', paddingTop: 4 } },
-          h('span', { style: { color: T.sub, fontSize: 12, minWidth: 56 } }, tr('groupName')),
-          h(CommitInput, {
+        // 名称 / ID 两个字段：标签在上、输入框在下，窄列里各自占一半，不互相挤
+        const field = (label, input) => h('label', {
+          style: { display: 'flex', flexDirection: 'column', gap: 3, flex: '1 1 150px', minWidth: 0 },
+        },
+          h('span', { style: { color: T.sub, fontSize: 11.5 } }, label),
+          input)
+
+        const nameRow = h('div', { style: { display: 'flex', alignItems: 'flex-end', gap: 8, flexWrap: 'wrap', paddingTop: 6 } },
+          field(tr('groupName'), h(CommitInput, {
             key: group.id + '|name|' + group.name,
             value: group.name,
             placeholder: tr('groupName'),
             disabled: busy,
-            width: 220,
+            width: '100%',
             onCommit: (name) => renameGroup(group, name),
-          }),
-          h('span', { style: { color: T.sub, fontSize: 12, minWidth: 56 } }, tr('groupId')),
-          h(CommitInput, {
+          })),
+          field(tr('groupId'), h(CommitInput, {
             key: group.id + '|id|' + group.id,
             value: group.id,
             placeholder: tr('groupId'),
             disabled: busy,
-            width: 220,
+            width: '100%',
             style: S.mono,
             onCommit: (id) => reidentifyGroup(group, id),
-          }),
+          })),
           h(Button, {
             danger: true,
             disabled: busy,
             onClick: () => removeGroup(group),
-            style: { padding: '2px 8px' },
+            style: { padding: '4px 10px', whiteSpace: 'nowrap', flex: '0 0 auto' },
           }, tr('deleteGroup')))
 
         const idHint = h('p', { style: Object.assign({}, S.hint, { fontSize: 11.5 }) }, tr('groupIdHint'))
@@ -731,8 +743,8 @@ window.__ModuleLoader__.load({
         const effortOptions = Array.isArray(model?.efforts) ? model.efforts : []
         const effortValue = typeof group.effort === 'string' ? group.effort : ''
         const effortRow = h('div', null,
-          h('div', { style: { display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', paddingTop: 2 } },
-            h('span', { style: { color: T.sub, fontSize: 12, minWidth: 56 } }, tr('effortLabel')),
+          h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', paddingTop: 4 } },
+            h('span', { style: { color: T.sub, fontSize: 12, flex: '0 0 auto' } }, tr('effortLabel')),
             h('select', {
               value: effortValue,
               disabled: busy || effortOptions.length === 0,
@@ -744,7 +756,7 @@ window.__ModuleLoader__.load({
                   else draft.effort = next
                 })
               },
-              style: S.select,
+              style: Object.assign({}, S.select, { flex: '0 0 auto', minWidth: 140 }),
             },
               h('option', { value: '' }, tr('effortFollow')),
               effortOptions.map(id => h('option', { key: id, value: id }, id))),
@@ -758,33 +770,46 @@ window.__ModuleLoader__.load({
                 tr('effortClamped', { want: model.effortClamped, got: model.effortEffective }))
               : h('p', { style: Object.assign({}, S.hint, { fontSize: 11.5 }) }, tr('effortHint')))
 
+        // 每条渠道两行：第一行序号 + 渠道名 + 模型 id（可截断）；第二行状态 + 操作。
+        // 这样在设置弹窗的窄列里也不会把模型 id 挤成断行、把按钮挤成方块。
         const channelRows = channels.length === 0
           ? h('p', { style: Object.assign({}, S.hint, { color: T.warn }) }, tr('emptyGroup'))
           : channels.map((ref, index) => {
             const info = cooling[refValue(ref.provider, ref.model)]
             return h('div', {
               key: refValue(ref.provider, ref.model),
-              style: Object.assign({}, S.row, { borderTop: 'none', paddingLeft: 0 }),
+              style: {
+                display: 'flex', flexDirection: 'column', gap: 2,
+                padding: '5px 0', borderTop: '1px solid ' + T.border, minWidth: 0,
+              },
             },
-              h('span', { style: { color: T.faint, width: 18, flex: '0 0 auto', fontSize: 11 } }, String(index + 1)),
-              h('span', { style: { minWidth: 96, flex: '0 0 auto', fontWeight: 500 } }, ref.provider),
-              h('span', { style: Object.assign({}, S.mono, { flex: '1 1 auto' }) }, ref.model),
-              info && info.supportsImages ? h(Pill, null, 'img') : null,
-              info && info.coolingUntil
-                ? h(CoolingBadge, { until: info.coolingUntil, code: info.coolingCode, message: info.coolingMessage })
-                : h(Pill, { dot: T.ok }, tr('healthy')),
-              h(IconButton, {
-                title: tr('up'), disabled: busy || index === 0,
-                onClick: () => moveChannel(group, index, -1),
-              }, '↑'),
-              h(IconButton, {
-                title: tr('down'), disabled: busy || index === channels.length - 1,
-                onClick: () => moveChannel(group, index, 1),
-              }, '↓'),
-              h(Button, {
-                disabled: busy, style: { padding: '2px 8px' },
-                onClick: () => removeChannel(group, index),
-              }, tr('remove')))
+              h('div', { style: { display: 'flex', alignItems: 'baseline', gap: 6, minWidth: 0 } },
+                h('span', { style: { color: T.faint, width: 16, flex: '0 0 auto', fontSize: 11 } }, String(index + 1)),
+                h('span', { style: { fontWeight: 500, flex: '0 0 auto', maxWidth: '40%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, ref.provider),
+                h('span', {
+                  style: Object.assign({}, S.mono, {
+                    flex: '1 1 auto', minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
+                  }),
+                  title: ref.model,
+                }, ref.model)),
+              h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, paddingLeft: 22, flexWrap: 'wrap' } },
+                info && info.supportsImages ? h(Pill, null, 'img') : null,
+                info && info.coolingUntil
+                  ? h(CoolingBadge, { until: info.coolingUntil, code: info.coolingCode, message: info.coolingMessage })
+                  : h(Pill, { dot: T.ok }, tr('healthy')),
+                h('span', { style: { marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 4, flex: '0 0 auto' } },
+                  h(IconButton, {
+                    title: tr('up'), disabled: busy || index === 0,
+                    onClick: () => moveChannel(group, index, -1),
+                  }, '↑'),
+                  h(IconButton, {
+                    title: tr('down'), disabled: busy || index === channels.length - 1,
+                    onClick: () => moveChannel(group, index, 1),
+                  }, '↓'),
+                  h(Button, {
+                    disabled: busy, style: { padding: '2px 8px', whiteSpace: 'nowrap' },
+                    onClick: () => removeChannel(group, index),
+                  }, tr('remove')))))
           })
 
         const missingRows = missing.length === 0
@@ -793,12 +818,12 @@ window.__ModuleLoader__.load({
             h('p', { style: Object.assign({}, S.hint, { color: T.warn }) }, tr('missingTitle', { n: missing.length })),
             missing.map(ref => h('div', {
               key: 'missing-' + refValue(ref.provider, ref.model),
-              style: Object.assign({}, S.row, { borderTop: 'none', paddingLeft: 0, color: T.faint }),
+              style: Object.assign({}, S.row, { borderTop: 'none', paddingLeft: 0, color: T.faint, flexWrap: 'wrap' }),
             },
-              h('span', { style: { minWidth: 96, flex: '0 0 auto' } }, ref.provider),
-              h('span', { style: Object.assign({}, S.mono, { flex: '1 1 auto' }) }, ref.model),
+              h('span', { style: { flex: '0 0 auto', maxWidth: '40%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, ref.provider),
+              h('span', { style: Object.assign({}, S.mono, { flex: '1 1 auto', minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }) }, ref.model),
               h(Button, {
-                disabled: busy, style: { padding: '2px 8px' },
+                disabled: busy, style: { padding: '2px 8px', whiteSpace: 'nowrap' },
                 onClick: () => patchGroup(group.id, (draft) => {
                   draft.channels = draft.channels.filter(entry => !(entry.provider === ref.provider && entry.model === ref.model))
                 }),
@@ -893,17 +918,25 @@ window.__ModuleLoader__.load({
           h('p', { style: S.hint }, tr('availableHint')),
           h('div', null, available.map(item => h('div', {
             key: refValue(item.provider, item.model),
-            style: Object.assign({}, S.row, { padding: '5px 0' }),
+            style: {
+              display: 'flex', flexDirection: 'column', gap: 2,
+              padding: '6px 0', borderTop: '1px solid ' + T.border, minWidth: 0,
+            },
           },
-            h('span', { style: { minWidth: 96, flex: '0 0 auto', fontWeight: 500 } }, item.providerName),
-            h('span', { style: Object.assign({}, S.mono, { flex: '1 1 auto' }) }, item.model),
-            item.supportsImages ? h(Pill, null, 'img') : null,
-            item.coolingUntil
-              ? h(CoolingBadge, { until: item.coolingUntil, code: item.coolingCode })
-              : null,
-            item.usedBy.length > 0
-              ? h(Pill, { title: item.modelName }, tr('usedBy', { groups: item.usedBy.join(', ') }))
-              : h(Pill, { style: { color: T.faint } }, tr('usedByNone'))))),
+            h('div', { style: { display: 'flex', alignItems: 'baseline', gap: 8, minWidth: 0 } },
+              h('span', { style: { fontWeight: 500, flex: '0 0 auto', maxWidth: '42%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, item.providerName),
+              h('span', {
+                style: Object.assign({}, S.mono, { flex: '1 1 auto', minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }),
+                title: item.model,
+              }, item.model)),
+            h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
+              item.supportsImages ? h(Pill, null, 'img') : null,
+              item.coolingUntil
+                ? h(CoolingBadge, { until: item.coolingUntil, code: item.coolingCode })
+                : null,
+              item.usedBy.length > 0
+                ? h(Pill, { title: item.modelName }, tr('usedBy', { groups: item.usedBy.join(', ') }))
+                : h(Pill, { style: { color: T.faint } }, tr('usedByNone')))))),
           disabled.length > 0
             ? h('div', { style: { display: 'flex', alignItems: 'center', gap: 8 } },
               h('p', { style: S.hint }, tr('disabledNote', { n: disabled.length })),
