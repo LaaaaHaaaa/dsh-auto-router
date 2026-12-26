@@ -72,15 +72,17 @@ export function shouldSwitchImmediately(failure) {
   return classifyFailure(failure) !== 'transient'
 }
 
-/** 一条失败信息归一化成 `{ code, message, status? }`。 */
+/** 一条失败信息归一化成 `{ code, message, status?, offloadImages? }`。 */
 export function failureOf(error) {
   if (error !== null && typeof error === 'object') {
     const failure = error.failure
     if (failure !== null && typeof failure === 'object') return failure
+    const offloadImages = Number(error.offloadImages)
     return {
       message: String(error.message ?? error),
       code: String(error.code ?? 'UNKNOWN'),
       ...(typeof error.status === 'number' ? { status: error.status } : {}),
+      ...(Number.isSafeInteger(offloadImages) && offloadImages > 0 ? { offloadImages } : {}),
     }
   }
   return { message: String(error), code: 'UNKNOWN' }

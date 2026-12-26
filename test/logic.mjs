@@ -5,7 +5,7 @@
  *   node test/logic.mjs
  */
 import { chooseModelKey, normalizeModelKey } from '../src/naming.js'
-import { AutoRouter } from '../src/router.js'
+import { AutoRouter, failureOf } from '../src/router.js'
 import { LiveTracker } from '../src/live.js'
 import { AutoAdapter } from '../src/adapter.js'
 import { SettingsStore, sanitizeSettings } from '../src/store.js'
@@ -115,7 +115,6 @@ async function collect(iterable) {
 
 const storePath = join(tmpdir(), 'auto-router-test-settings.json')
 rmSync(storePath, { force: true })
-
 const GROUP_FLASH = 'ds-flash'
 function baseGroups() {
   return [
@@ -470,6 +469,48 @@ console.log('实时渠道状态')
   check('最久没碰的被淘汰', live5.get('sess-0') === null)
   check('最近的还在', live5.get('sess-69') !== null)
 }
+
+// ── IMAGE_OFFLOAD_REQUIRED 是内核卸载图片握手，不是渠道故障 ──────────────
+console.log('图片预算超限握手透传')
+{
+  check('failureOf 保留 plain 对象上的 offloadImages', failureOf({ message: 'budget', code: 'IMAGE_OFFLOAD_REQUIRED', offloadImages: 2 }).offloadImages === 2)
+  check('failureOf 保留 Error 实例上的 offloadImages', failureOf(Object.assign(new Error('budget'), { code: 'IMAGE_OFFLOAD_REQUIRED', offloadImages: 4 })).offloadImages === 4)
+
+  for (const mode of ['chunk', 'throw']) {
+    const calls = []
+    const baseCtx = makeCtx(PROVIDERS)
+    const ctx = {
+      ...baseCtx,
+      llm: {
+        ...baseCtx.llm,
+        async *stream(options) {
+          calls.push(options.provider)
+          if (options.provider === 'alpha') {
+            const failure = { code: 'IMAGE_OFFLOAD_REQUIRED', message: 'Request images exceed budget', offloadImages: 3 }
+            if (mode === 'throw') throw Object.assign(new Error(failure.message), failure)
+            yield { type: 'finish', reason: { kind: 'error', failure } }
+            return
+          }
+          yield { type: 'text-delta', index: 0, text: 'from:beta' }
+          yield { type: 'finish', reason: { kind: 'stop' } }
+        },
+      },
+    }
+    const store = new SettingsStore(storePath)
+    store.replace({
+      ...store.get(), seededGroups: true,
+      groups: [{ id: 'offload-g', name: 'Offload', channels: [{ provider: 'alpha', model: 'DeepSeek-V4.1-Flash-1017' }, { provider: 'beta', model: 'deepseek-v4.1-flash' }] }],
+    })
+    const router = new AutoRouter(ctx, store, {})
+    const adapter = new AutoAdapter(router, {})
+    const result = await collect(adapter.stream({ provider: 'auto', model: 'offload-g', messages: [] }))
+    check(`(${mode}) IMAGE_OFFLOAD_REQUIRED 原样交回内核且带 offloadImages`, result.finish?.kind === 'error' && result.finish.failure.code === 'IMAGE_OFFLOAD_REQUIRED' && result.finish.failure.offloadImages === 3, result.finish)
+    check(`(${mode}) 不切换下一渠道`, calls.join(',') === 'alpha', calls)
+    const channel = (await router.channelPlan('offload-g'))[0]?.channel
+    check(`(${mode}) 不冷却当前健康渠道`, channel !== undefined && router.coolingOf(channel) === null, channel && router.coolingOf(channel))
+  }
+}
+
 
 rmSync(storePath, { force: true })
 

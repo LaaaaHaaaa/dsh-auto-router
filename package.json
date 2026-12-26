@@ -1,7 +1,7 @@
 {
   "name": "dsh-auto-router",
   "version": "0.1.0",
-  "private": true,
+  "author": "LaaaaHaaaa",
   "type": "module",
   "description": "把多个渠道的同名模型合并成模型选择器里的 Auto 分组，按优先级自动挑渠道并在限额/失败时自动切换。",
   "main": "./index.js",

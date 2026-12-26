@@ -433,6 +433,12 @@ export class AutoAdapter {
           yield finishAborted(failure.failure)
           return
         }
+        if (failure.failure?.code === 'IMAGE_OFFLOAD_REQUIRED') {
+          // 图片预算超限是内核「卸载旧图后重试」的握手信号，不是渠道故障：
+          // 必须原样交回内核处理（保留 offloadImages），不能切渠道、不能冷却当前渠道。
+          yield finishError(failure.failure)
+          return
+        }
         lastFailure = failure.failure
         if (failure.committed === true) {
           // 已经吐过内容了，换渠道会造成重复输出 —— 原样上报
