@@ -4,5 +4,5 @@
 # ctx.llm.registerAdapter() 注册；设置页在 client.js（设置 → Auto 路由）。
 - insert:
     - id: auto-router
-      name: 'dsh-auto-router'
+      name: '@laaaaaahaaaaa/dsh-auto-router'
       config: {}

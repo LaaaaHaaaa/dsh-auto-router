@@ -1,5 +1,5 @@
 window.__ModuleLoader__.load({
-  id: 'dsh-auto-router',
+  id: '@laaaaaahaaaaa/dsh-auto-router',
   factory(require) {
     const React = require('react')
     const h = React.createElement

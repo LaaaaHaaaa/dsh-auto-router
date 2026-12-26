@@ -25,6 +25,15 @@ git clone https://github.com/LaaaaHaaaa/dsh-auto-router.git
 
 装完不需要重启进程：bundle 会随 profile 重组即时生效。升级就 `git pull`，再在插件页把它关开一次触发重组。
 
+也发布了 npm 包（npm 上 `dsh-autorouter` 已被占用，所以用了作用域名，仓库名不变）：
+
+```bash
+dsh plugin --profile web add @laaaaaahaaaaa/dsh-auto-router
+```
+
+> 注意：`dsh plugin add` 不会装 24 小时内发布的版本（pnpm 会静默落到更早的一版）。
+> 刚发完想立刻试，写明确版本号：`dsh plugin --profile web add @laaaaaahaaaaa/dsh-auto-router@0.1.0`。
+
 ## 分组是手动的
 
 插件**不会**再按模型名自动合并。分组完全由 `~/.dsh/auto-router.json` 里的 `groups`
