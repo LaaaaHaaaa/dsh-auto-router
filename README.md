@@ -10,6 +10,7 @@
 2. 给分组**按顺序加渠道**（provider + 该 provider 自己的 model id），顺序就是优先级；
 3. 请求发给组内第一个渠道；限额用完 / 鉴权失败 / 限流 / 重试 3 次仍不通，就**自动切到下一个**；
 4. 改了渠道、加了新模型之后点「刷新」拿最新情况。
+<img width="557" height="699" alt="image" src="https://github.com/user-attachments/assets/46408e61-b388-402d-b721-6a4f7f76b884" />
 
 ## 安装
 
